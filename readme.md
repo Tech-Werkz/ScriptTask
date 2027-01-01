@@ -122,7 +122,7 @@ Each run is sent to its device once. If the device or its agent restarts before 
 
 ## On the device
 
-The agent writes each script, with its variables filled in, and its output to a `scripttask` folder next to the agent program (for example `C:\Program Files\Mesh Agent\scripttask`). Only SYSTEM and Administrators can open it on Windows, and only root elsewhere. If that folder can't be created, the script is not run and the run shows an error: scripts and their variable values are never written to a shared folder such as `/tmp`. The files are deleted when the script finishes, and the folder is emptied whenever the agent starts. Scripts start in that folder, so use full paths for files you want to keep.
+The agent writes each script, with its variables filled in, and its output to a `scripttask` folder next to the agent program (for example `C:\Program Files\Mesh Agent\scripttask`). Only SYSTEM and Administrators can open it on Windows, and only root elsewhere. If that folder can't be created or locked down, the script is not run and the run shows an error: scripts and their variable values are never written to a shared folder such as `/tmp`. The files are deleted when the script finishes, and the folder is emptied whenever the agent starts. Scripts start in that folder, so use full paths for files you want to keep.
 
 ## Variables
 

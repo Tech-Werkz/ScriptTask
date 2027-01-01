@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Known Issues]
 - None. Please feel free to submit an issue via [GitHub](https://github.com/dduval-sgo/MeshCentral-ScriptTask/issues) if you find anything.
 
+## [1.2.2] - 2027-01-02
+### Added
+- Leftover script and output files in the `scripttask` folder are removed after each run and once an hour. Files of runs still in progress are kept.
+- **Automatic retry** of runs that end in an error (Settings; off by default), and a **Retry** button on failed runs in History.
+- After **Run now**, a message confirms when the command has been sent to the agent, or says the device is offline or the send failed.
+
+### Security
+- The agent's `scripttask` folder is owned by Administrators (root elsewhere), permissions added to it earlier are cleared, and only SYSTEM and Administrators can open it. If this fails, the script is not run.
+
 ## [1.2.1] - 2026-11-27
 ### Fixed
 - The device's ScriptTask tab is hidden for a user who has no ScriptTask permission on that device. Before, the tab was added for everyone and could only be hidden afterwards, which didn't work in MeshCentral 1.3.1's page. Now the page asks the server first and adds the tab only for a user who may use it, so the Plugins tab doesn't appear at all if ScriptTask is the only plugin. The answer is remembered for 5 minutes (yes) or 1 minute (no), and the tab's page is still refused by the server without a permission.

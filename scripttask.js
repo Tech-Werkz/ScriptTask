@@ -377,7 +377,7 @@ module.exports.scripttask = function (parent) {
 
     obj.Schedule = require(__dirname + '/schedule.js');
     obj.SETTINGS_DEFAULTS = { skipGraceSeconds: 120, defaultOfflinePolicy: 'wait', defaultOfflineWindow: 7200, defaultAnchor: 'slot', historyDays: 90, staleMinutes: 30,
-        queueIntervalSeconds: 60, pageSize: 50, scheduleStepMinutes: 5, indentPs1: '4', indentBat: '4', indentBash: '2', maxRunMinutes: 120 };
+        queueIntervalSeconds: 60, pageSize: 50, scheduleStepMinutes: 5, indentPs1: '4', indentBat: '4', indentBash: '2', maxRunMinutes: 120, autoRetries: 0, retryDelayMinutes: 5 };
     var SCHEDULE_STEPS = [1, 5, 10, 15, 30, 60], INDENTS = ['2', '4', 'tab'];
     obj.settingsCache = null;
     obj.getSettings = function() {
@@ -845,17 +845,34 @@ module.exports.scripttask = function (parent) {
         } else if (allowed.accepted.length > 1) {
             batchId = await obj.startBatch(session, script, allowed.accepted, args.name, false);
         }
+        var jobIds = [];
         for (var nodeId of allowed.accepted) {
             var jobDoc = { scriptId: String(script._id), scriptName: script.name, node: nodeId, runBy: session.user.name, runById: session.user._id, batchId: batchId };
             if (slot != null) jobDoc.slot = slot; // Belongs to that occurrence of a scheduled batch, but not to a schedule (jobSchedule stays null)
-            await obj.db.addJob(jobDoc);
+            var inserted = await obj.db.addJob(jobDoc);
+            if (inserted && inserted.insertedId != null) jobIds.push(String(inserted.insertedId));
         }
         if (allowed.accepted.length) {
             obj.resetQueueTimer();
             obj.queueRun();
             obj.invalidate({ nodeIds: allowed.accepted, scriptIds: [String(script._id)] });
         }
-        return { accepted: allowed.accepted.length, refused: allowed.refused, batchId: batchId };
+        return { accepted: allowed.accepted.length, refused: allowed.refused, batchId: batchId, jobIds: jobIds };
+    };
+
+    // Whether runs have been sent to their devices' agents yet. Users see their own runs; managers see any.
+    obj.rpc.sendStatus = async function(args, session) {
+        var manage = (await obj.hasPerm(session.user, 'manage')) === true;
+        var res = { sent: 0, offline: 0, pending: 0, failed: 0 };
+        for (var id of (Array.isArray(args.jobIds) ? args.jobIds : []).slice(0, 5000)) {
+            var job = (await obj.db.get(String(id)))[0];
+            if (job == null || job.type != 'job' || !(manage || job.runById == session.user._id)) continue;
+            if (job.dispatchTime != null) res.sent++;
+            else if (job.completeTime != null) res.failed++; // Closed without being sent
+            else if (obj.meshServer.webserver.wsagents[job.node] == null) res.offline++;
+            else res.pending++;
+        }
+        return res;
     };
 
     obj.rpc.addSchedule = async function(args, session) {
@@ -1168,7 +1185,7 @@ module.exports.scripttask = function (parent) {
     // Start queued or scheduled runs now instead of at their due time. Runs already sent are left alone.
     obj.rpc.runJobsNow = async function(args, session) {
         await obj.requireManage(session);
-        var visible = await obj.visibleNodes(session), hidden = await obj.hiddenScripts(session), done = 0, skipped = 0, now = Math.floor(Date.now() / 1000), nodes = [];
+        var visible = await obj.visibleNodes(session), hidden = await obj.hiddenScripts(session), done = 0, skipped = 0, now = Math.floor(Date.now() / 1000), nodes = [], jobIds = [];
         for (var id of (Array.isArray(args.jobIds) ? args.jobIds : []).slice(0, 1000)) {
             var found = await obj.db.get(String(id));
             var job = found[0];
@@ -1177,10 +1194,11 @@ module.exports.scripttask = function (parent) {
             if (job.expiresAt != null && job.expiresAt < now + 120) update.expiresAt = now + 120; // Don't let it expire before the queue gets to it
             await obj.db.update(job._id, update);
             nodes.push(job.node);
+            jobIds.push(String(job._id));
             done++;
         }
         if (done) { obj.queueRun(); obj.invalidate({ nodeIds: Array.from(new Set(nodes)) }); }
-        return { done: done, skipped: skipped };
+        return { done: done, skipped: skipped, jobIds: jobIds };
     };
 
     obj.rpc.scheduleAction = async function(args, session) {
@@ -1216,8 +1234,12 @@ module.exports.scripttask = function (parent) {
             pageSize: Math.floor(Number(args.pageSize)),
             scheduleStepMinutes: Number(args.scheduleStepMinutes),
             indentPs1: String(args.indentPs1), indentBat: String(args.indentBat), indentBash: String(args.indentBash),
-            maxRunMinutes: Math.floor(Number(args.maxRunMinutes))
+            maxRunMinutes: Math.floor(Number(args.maxRunMinutes)),
+            autoRetries: Math.floor(Number(args.autoRetries)),
+            retryDelayMinutes: Math.floor(Number(args.retryDelayMinutes))
         };
+        if (!(s.autoRetries >= 0 && s.autoRetries <= 5)) throw new RpcError('Automatic retries must be between 0 (off) and 5.');
+        if (!(s.retryDelayMinutes >= 1 && s.retryDelayMinutes <= 1440)) throw new RpcError('The retry delay must be between 1 minute and 24 hours.');
         if (!(s.skipGraceSeconds >= 60 && s.skipGraceSeconds <= 3600)) throw new RpcError('The Skip grace period must be between 1 and 60 minutes.');
         if (!(s.historyDays >= 1 && s.historyDays <= 3650)) throw new RpcError('Keep history for between 1 and 3650 days.');
         if (!(s.staleMinutes >= 5 && s.staleMinutes <= 1440)) throw new RpcError('The "No result yet" time must be between 5 minutes and 24 hours.');
@@ -1643,7 +1665,7 @@ module.exports.scripttask = function (parent) {
     // what the caller may do. A request that is not listed here is refused, so a new one can't go live ungated.
     obj.RPC_ACCESS = {
         init: 'open', tabAccess: 'open',
-        tree: 'node', nodeData: 'node', runScript: 'node', addSchedule: 'node', cancelJob: 'node', deleteSchedule: 'node', updateSchedule: 'node', pauseSchedule: 'node', job: 'node',
+        tree: 'node', nodeData: 'node', runScript: 'node', sendStatus: 'node', addSchedule: 'node', cancelJob: 'node', deleteSchedule: 'node', updateSchedule: 'node', pauseSchedule: 'node', job: 'node',
         cancelAllPending: 'manage', queue: 'manage', schedules: 'manage', history: 'manage', cancelJobs: 'manage', runJobsNow: 'manage', scheduleAction: 'manage', updateSchedules: 'manage', saveSettings: 'manage',
         batches: 'manage', batch: 'manage', deleteBatches: 'manage', targetSets: 'manage', saveTargetSet: 'manage', deleteTargetSet: 'manage',
         getScript: 'manage', scriptData: 'manage', addScript: 'manage', saveScript: 'manage', newFolder: 'manage', rename: 'manage', move: 'manage', deleteItem: 'manage',
@@ -1719,6 +1741,9 @@ module.exports.scripttask = function (parent) {
                     if (job.interrupted) update.interrupted = false; // It finished after all: its real result replaces "Interrupted"
                     return obj.db.update(jobId, update)
                     .then(() => {
+                        if (errVal && !job.cancelled && !job.interrupted) return obj.queueRetry(job).catch(e => console.log('PLUGIN: ScriptTask: Could not queue a retry. ', e));
+                    })
+                    .then(() => {
                         if (job.jobSchedule == null || job.cancelled || job.interrupted) return; // Its slot was closed when it was cancelled or interrupted
                         return obj.db.get(job.jobSchedule)
                         .then((found) => {
@@ -1743,6 +1768,18 @@ module.exports.scripttask = function (parent) {
                 .then(() => { obj.invalidate({ nodeIds: [agent.dbNodeKey] }); });
             break;
         }
+    };
+
+    // Queue another attempt of a run that ended in an error, if automatic retry is on. The retry is not tied to the
+    // schedule (which carries on as usual), but keeps the batch and slot so its result replaces the failed one.
+    obj.queueRetry = async function(job) {
+        var settings = await obj.getSettings();
+        var attempt = (job.attempt || 0) + 1;
+        if (attempt > (settings.autoRetries || 0)) return;
+        var retry = { scriptId: job.scriptId, scriptName: job.scriptName, node: job.node, runBy: job.runBy, runById: job.runById || null, batchId: job.batchId || null, attempt: attempt,
+            dontQueueUntil: Math.floor(Date.now() / 1000) + settings.retryDelayMinutes * 60 };
+        if (job.slot != null) retry.slot = job.slot;
+        await obj.db.addJob(retry);
     };
 
     obj.serveraction = function(command, myparent, grandparent) {
