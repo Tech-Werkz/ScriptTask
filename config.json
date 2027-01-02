@@ -1,7 +1,7 @@
 {
   "name": "ScriptTask",
   "shortName": "scripttask",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "author": "Ryan Blenis, fork from Desmond Duval, enhanced by Tech-Werkz",
   "description": "Script (PowerShell, BAT, Bash) runner for endpoints",
   "hasAdminPanel": true,

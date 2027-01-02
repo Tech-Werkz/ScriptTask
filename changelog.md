@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Known Issues]
 - None. Please feel free to submit an issue via [GitHub](https://github.com/dduval-sgo/MeshCentral-ScriptTask/issues) if you find anything.
 
+## [1.2.3] - 2027-01-02
+### Fixed
+- New version number so browsers load the updated pages, including the retry settings.
+
 ## [1.2.2] - 2027-01-02
 ### Added
 - Leftover script and output files in the `scripttask` folder are removed after each run and once an hour. Files of runs still in progress are kept.
